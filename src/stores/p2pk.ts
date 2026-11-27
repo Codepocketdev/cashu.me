@@ -50,6 +50,14 @@ export const useP2PKStore = defineStore("p2pk", {
     ),
     showP2PKDialog: false,
     showP2PKData: {} as P2PKKey,
+    // External signer: a hardware device behind a local service. Opt-in. Set
+    // localStorage "cashu.p2pk.externalSignerUrl" (e.g. http://127.0.0.1:8765)
+    // and reload. The public key is fetched from the service on each receive.
+    externalSignerUrl: useLocalStorage<string>(
+      "cashu.p2pk.externalSignerUrl",
+      ""
+    ),
+    externalSignerPubkey: "",
   }),
   getters: {},
   actions: {
@@ -57,7 +65,29 @@ export const useP2PKStore = defineStore("p2pk", {
       return this.p2pkKeys.find((m) => sameXOnlyKey(m.publicKey, pubkey));
     },
     haveThisKey: function (key: string) {
-      return !!this.findKey(key);
+      return !!this.findKey(key) || this.isExternalKey(key);
+    },
+    isExternalKey: function (key: string) {
+      return (
+        !!this.externalSignerPubkey &&
+        sameXOnlyKey(this.externalSignerPubkey, key)
+      );
+    },
+    refreshExternalSigner: async function () {
+      this.externalSignerPubkey = "";
+      if (!this.externalSignerUrl) return;
+      try {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 1500);
+        const res = await fetch(this.externalSignerUrl + "/pubkey", {
+          signal: ctl.signal,
+        });
+        clearTimeout(timer);
+        const pk = (await res.json()).pubkey;
+        if (xOnly(pk)) this.externalSignerPubkey = pk;
+      } catch {
+        // signer not running: behave like a normal wallet
+      }
     },
     maybeConvertNpub: function (key: string) {
       // Check and convert npub to P2PK

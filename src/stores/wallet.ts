@@ -1,3 +1,4 @@
+import { addExternalSignatures } from "src/js/externalSigner";
 import { defineStore } from "pinia";
 import { currentDateStr } from "src/js/utils";
 import { useMintsStore, WalletProof, MintClass, StoredMint } from "./mints";
@@ -879,13 +880,17 @@ export const useWalletStore = defineStore("wallet", {
       try {
         // redeem
         const privkey = receiveStore.receiveData.p2pkPrivateKey;
+        // external signer: add the device's signatures to the witnesses first
+        const tokenToReceive = await addExternalSignatures(
+          receiveStore.receiveData.tokensBase64
+        );
         let proofs: Proof[];
         try {
           proofs = await this.retryOnceOnRecoverableError(
             mintWallet.keysetId,
             async () =>
               mintWallet.ops
-                .receive(receiveStore.receiveData.tokensBase64)
+                .receive(tokenToReceive)
                 .asDeterministic()
                 .privkey(privkey)
                 .proofsWeHave(mintStore.mintUnitProofs(mint, historyToken.unit))

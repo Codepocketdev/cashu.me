@@ -52,6 +52,7 @@ export const useReceiveTokensStore = defineStore("receiveTokensStore", {
         throw new Error("no tokens provided.");
       }
 
+      await useP2PKStore().refreshExternalSigner();
       // get the private key for the token we want to receive if it is locked with P2PK
       receiveStore.receiveData.p2pkPrivateKey =
         await useP2PKStore().getPrivateKeyForP2PKEncodedToken(
