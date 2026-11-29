@@ -194,8 +194,10 @@ export default defineComponent({
       immediate: true,
     },
     proofsToShow: {
-      handler(newProofs) {
+      async handler(newProofs) {
         if (newProofs && newProofs.length > 0) {
+          // the external signer's key must be known before the lock check
+          await this.refreshExternalSigner();
           const locked = this.isLocked(newProofs);
           const lockedToUs = this.isLockedToUs(newProofs);
           // Emit true if locked but not locked to us, false otherwise
@@ -263,7 +265,11 @@ export default defineComponent({
     },
   },
   methods: {
-    ...mapActions(useP2PKStore, ["isLocked", "isLockedToUs"]),
+    ...mapActions(useP2PKStore, [
+      "isLocked",
+      "isLockedToUs",
+      "refreshExternalSigner",
+    ]),
     getProofsMint: function (proofs) {
       // unique keyset IDs of proofs
       const uniqueIds = [...new Set(proofs.map((p) => p.id))];

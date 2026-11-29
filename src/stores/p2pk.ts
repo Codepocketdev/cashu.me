@@ -74,8 +74,11 @@ export const useP2PKStore = defineStore("p2pk", {
       );
     },
     refreshExternalSigner: async function () {
-      this.externalSignerPubkey = "";
-      if (!this.externalSignerUrl) return;
+      if (!this.externalSignerUrl) {
+        this.externalSignerPubkey = "";
+        return;
+      }
+      let found = "";
       try {
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), 1500);
@@ -84,10 +87,12 @@ export const useP2PKStore = defineStore("p2pk", {
         });
         clearTimeout(timer);
         const pk = (await res.json()).pubkey;
-        if (xOnly(pk)) this.externalSignerPubkey = pk;
+        if (xOnly(pk)) found = pk;
       } catch {
         // signer not running: behave like a normal wallet
       }
+      // assign once, so the key does not flicker while the fetch is pending
+      this.externalSignerPubkey = found;
     },
     maybeConvertNpub: function (key: string) {
       // Check and convert npub to P2PK
