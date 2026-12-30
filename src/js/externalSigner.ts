@@ -1,6 +1,13 @@
 import { getEncodedToken } from "@cashu/cashu-ts";
 import token from "src/js/token";
 import { useP2PKStore } from "stores/p2pk";
+import {
+  buildRequest,
+  checkResponse,
+  newRequestId,
+  verifySignature,
+} from "src/js/externalSignerV1";
+import type { SignItem } from "src/js/externalSignerV1";
 
 const xOnly = (k: unknown) =>
   typeof k === "string" && /^0[23][0-9a-f]{64}$/i.test(k)
@@ -27,7 +34,30 @@ function lockInfo(secret: string) {
   }
 }
 
-async function requestSignature(url: string, secret: string): Promise<string> {
+// NUT-XX draft format: one request for all proofs. Returns null if the signer
+// has no /v1/sign (an older signer), so the caller can fall back.
+async function requestSignatures(
+  url: string,
+  items: SignItem[],
+  expectedPub: string
+): Promise<string[] | null> {
+  const id = newRequestId();
+  const res = await fetch(url + "/v1/sign", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(buildRequest(items, id)),
+  });
+  if (res.status === 404) return null;
+  const body = await res.json().catch(() => null);
+  return checkResponse(body, id, items, expectedPub);
+}
+
+// Older signers: one secret per request, no id. Still verified.
+async function requestSignatureLegacy(
+  url: string,
+  secret: string,
+  expectedPub: string
+): Promise<string> {
   const res = await fetch(url + "/sign", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -37,7 +67,10 @@ async function requestSignature(url: string, secret: string): Promise<string> {
   if (!res.ok || !body.signature) {
     throw new Error("external signer: " + (body.error || res.status));
   }
-  return body.signature;
+  if (!verifySignature(expectedPub, secret, String(body.signature))) {
+    throw new Error("external signer: signature does not verify");
+  }
+  return String(body.signature).toLowerCase();
 }
 
 function existingSignatures(witness: unknown): string[] {
@@ -50,15 +83,15 @@ function existingSignatures(witness: unknown): string[] {
 }
 
 // For every proof whose lock names the external signer's key, ask the signer
-// (the device shows the secret and waits for a button press) and put the
-// signature in the proof's witness. Returns the re-encoded token.
+// (the device shows each secret and waits for a button press), verify the
+// signatures, and put them in the proofs' witnesses. Returns the re-encoded token.
 export async function addExternalSignatures(encoded: string): Promise<string> {
   const p2pk = useP2PKStore();
   if (!p2pk.externalSignerPubkey) return encoded;
   const tokenJson: any = await token.decodeFull(encoded);
   if (!tokenJson) return encoded;
   const proofs: any[] = token.getProofs(tokenJson);
-  let changed = false;
+  const todo: { proof: any; item: SignItem }[] = [];
   for (const proof of proofs) {
     const info = lockInfo(proof.secret);
     if (!info || !info.keys.some((k) => p2pk.isExternalKey(k))) continue;
@@ -66,15 +99,30 @@ export async function addExternalSignatures(encoded: string): Promise<string> {
       p2pk.p2pkKeys.some((m) => xOnly(m.publicKey) === xOnly(k))
     ).length;
     if (owned >= info.need) continue; // software keys alone are enough
-    const signature = await requestSignature(
-      p2pk.externalSignerUrl,
-      proof.secret
-    );
-    proof.witness = {
-      signatures: [...existingSignatures(proof.witness), signature],
-    };
-    changed = true;
+    todo.push({
+      proof,
+      item: {
+        amount: proof.amount,
+        id: proof.id,
+        secret: proof.secret,
+        C: proof.C || "",
+      },
+    });
   }
-  if (!changed) return encoded;
+  if (!todo.length) return encoded;
+  const pub = xOnly(p2pk.externalSignerPubkey);
+  const items = todo.map((t) => t.item);
+  let sigs = await requestSignatures(p2pk.externalSignerUrl, items, pub);
+  if (!sigs) {
+    sigs = [];
+    for (const it of items) {
+      sigs.push(await requestSignatureLegacy(p2pk.externalSignerUrl, it.secret, pub));
+    }
+  }
+  todo.forEach((t, i) => {
+    t.proof.witness = {
+      signatures: [...existingSignatures(t.proof.witness), (sigs as string[])[i]],
+    };
+  });
   return getEncodedToken({ ...tokenJson, proofs });
 }
